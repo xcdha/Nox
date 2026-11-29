@@ -64,7 +64,7 @@ data class PluginStoreError(
 )
 
 /** 安装阶段：先测速选线路，再下载。 */
-enum class PluginInstallStage { IDLE, PROBING, DOWNLOADING }
+enum class PluginInstallStage { IDLE, PROBING, DOWNLOADING, VERIFYING }
 
 data class PluginStoreUiState(
     /** 首次读取来源前就显示加载态，避免先闪一下空列表。 */
@@ -77,6 +77,8 @@ data class PluginStoreUiState(
     val error: PluginStoreError? = null,
     val installingPluginId: String? = null,
     val installStage: PluginInstallStage = PluginInstallStage.IDLE,
+    /** 下载进度 0..1；null 表示总大小未知或不在下载阶段。 */
+    val installProgress: Float? = null,
     val preview: PluginStorePreview? = null
 )
 
@@ -215,8 +217,16 @@ class PluginStoreViewModel @Inject constructor(
                 // 先把候选线路测出来，界面上能看到「正在检测线路」这一段。
                 val candidates = client.rankCandidates(asset)
                 _state.update { it.copy(installStage = PluginInstallStage.DOWNLOADING) }
-                val packageFile = client.download(asset, candidates)
+                val packageFile = client.download(asset, candidates) { downloaded, total ->
+                    val ratio = if (total > 0) (downloaded.toFloat() / total).coerceIn(0f, 1f) else null
+                    _state.update { it.copy(installProgress = ratio) }
+                }
                 val result = packageFile.file.inputStream().use { manager.preview(it) }
+                // 下载完到真正落地之间要解包、校验清单，这段也占时间，
+                // 进度条该从「下载中」切成「安装中」而不是停在 100%
+                _state.update {
+                    it.copy(installStage = PluginInstallStage.VERIFYING, installProgress = null)
+                }
                 when (result) {
                     is PluginPreviewResult.Ready -> {
                         val preview = result.preview
@@ -233,6 +243,7 @@ class PluginStoreViewModel @Inject constructor(
                                 it.copy(
                                     installingPluginId = null,
                                     installStage = PluginInstallStage.IDLE,
+                                    installProgress = null,
                                     error = PluginStoreError(
                                         code = PluginStoreErrorCode.PREVIEW_FAILED,
                                         pluginId = item.plugin.id
@@ -248,6 +259,7 @@ class PluginStoreViewModel @Inject constructor(
                             it.copy(
                                 installingPluginId = null,
                                 installStage = PluginInstallStage.IDLE,
+                                installProgress = null,
                                 preview = PluginStorePreview(
                                     preview = preview,
                                     origin = PluginInstallOrigin(
@@ -270,6 +282,7 @@ class PluginStoreViewModel @Inject constructor(
                         it.copy(
                             installingPluginId = null,
                             installStage = PluginInstallStage.IDLE,
+                            installProgress = null,
                             error = PluginStoreError(
                                 code = PluginStoreErrorCode.PREVIEW_FAILED,
                                 pluginError = result.errors.firstOrNull(),
@@ -283,6 +296,7 @@ class PluginStoreViewModel @Inject constructor(
                     it.copy(
                         installingPluginId = null,
                         installStage = PluginInstallStage.IDLE,
+                        installProgress = null,
                         error = PluginStoreError(
                             code = PluginStoreErrorCode.NO_COMPATIBLE_RELEASE,
                             detail = e.message,
@@ -296,6 +310,7 @@ class PluginStoreViewModel @Inject constructor(
                     it.copy(
                         installingPluginId = null,
                         installStage = PluginInstallStage.IDLE,
+                        installProgress = null,
                         error = PluginStoreError(
                             code = PluginStoreErrorCode.DOWNLOAD_FAILED,
                             detail = e.message,

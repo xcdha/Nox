@@ -4,7 +4,11 @@ package com.nox.feature.plugin.domain
  * 面向使用者展示的插件文本：清单里写成单一字符串（对所有语言生效），
  * 或语言标签到文本的映射（可含 `default` 键）。
  *
- * 取值顺序：完整标签（`zh-CN`）→ 语言部分（`zh`）→ `default` → `en` → 第一项。
+ * 取值顺序：完整标签（`zh-CN`）→ 语言部分（`zh`）→ 同语言的其他区域（`zh-*`）
+ * → `default` → `en` → 第一项。
+ *
+ * `zh-*` 这一步是必要的：App 语言选项存的是不带区域的 `zh`，
+ * 而插件清单里普遍用 `zh-CN` 作为键，只按精确/语言匹配会全部退回英文。
  */
 data class LocalizedText(val values: Map<String, String>) {
 
@@ -17,6 +21,8 @@ data class LocalizedText(val values: Map<String, String>) {
         val language = tag.substringBefore('-')
         return values[tag]
             ?: values[language]
+            // 同语言、不同区域：zh 能找到 zh-CN / zh-TW 等，取第一个命中的
+            ?: values.entries.firstOrNull { it.key.startsWith("$language-") }?.value
             ?: values[DEFAULT_KEY]
             ?: values["en"]
             ?: values.values.first()

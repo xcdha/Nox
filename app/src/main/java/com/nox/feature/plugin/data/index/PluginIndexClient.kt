@@ -146,7 +146,9 @@ class PluginIndexClient @Inject constructor(
 
     suspend fun download(
         asset: PluginReleaseAsset,
-        candidates: List<String>? = null
+        candidates: List<String>? = null,
+        /** 下载进度：已读字节 / 总字节（总字节未知时为 -1）。 */
+        onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
     ): DownloadedPluginPackage = withContext(Dispatchers.IO) {
         if (asset.size > MAX_ARCHIVE_BYTES) {
             throw PluginIndexException("资产超过上限: ${asset.size}")
@@ -157,7 +159,7 @@ class PluginIndexClient @Inject constructor(
         val failures = mutableListOf<String>()
         for (candidate in urls) {
             val result = runCatching {
-                getBytes(candidate, maxBytes, noCache = true)
+                getBytes(candidate, maxBytes, noCache = true, onProgress = onProgress)
             }
             result.getOrNull()?.let { bytes ->
                 val file = File(context.cacheDir, "plugin-${sha256(bytes).take(16)}.zip")
@@ -226,7 +228,8 @@ class PluginIndexClient @Inject constructor(
     private fun getBytes(
         url: String,
         maxBytes: Long,
-        noCache: Boolean
+        noCache: Boolean,
+        onProgress: ((Long, Long) -> Unit)? = null
     ): ByteArray {
         val builder = Request.Builder().url(url).header("User-Agent", "aicode-plugin-index")
         if (noCache) builder.cacheControl(CacheControl.Builder().noCache().build())
@@ -242,14 +245,21 @@ class PluginIndexClient @Inject constructor(
             )
             val buffer = ByteArray(64 * 1024)
             var total = 0L
+            var lastReported = 0L
             while (true) {
                 val read = stream.read(buffer)
                 if (read < 0) break
                 total += read
                 if (total > maxBytes) throw IOException("内容超过大小上限")
                 output.write(buffer, 0, read)
+                // 每 256KB 报一次，避免小包刷出几百次 UI 更新
+                if (onProgress != null && total - lastReported >= 256 * 1024) {
+                    lastReported = total
+                    onProgress(total, declared)
+                }
             }
             if (total == 0L) throw IOException("空响应")
+            onProgress?.invoke(total, if (declared > 0) declared else total)
             return output.toByteArray()
         }
     }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -475,24 +476,43 @@ internal fun PluginStoreDetailSection(
                 .padding(top = Spacing.lg)
         ) {
             if (installing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
+                // 能拿到总大小时给确定进度，否则用不确定动画，避免停在一个假百分比上
+                val progress = state.installProgress
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .size(width = 40.dp, height = 18.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.3f)
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                }
                 Spacer(modifier = Modifier.width(Spacing.sm))
             }
             Text(
                 when {
-                    installing -> stringResource(
+                    installing -> {
+                        val pct = state.installProgress?.let { "${(it * 100).toInt()}%" }
                         when (state.installStage) {
                             com.nox.feature.plugin.presentation.PluginInstallStage.PROBING ->
-                                R.string.plugins_probing
+                                stringResource(R.string.plugins_probing)
                             com.nox.feature.plugin.presentation.PluginInstallStage.DOWNLOADING ->
-                                R.string.plugins_downloading
-                            else -> R.string.plugins_installing
+                                if (pct != null) {
+                                    stringResource(R.string.plugins_downloading) + " " + pct
+                                } else {
+                                    stringResource(R.string.plugins_downloading)
+                                }
+                            com.nox.feature.plugin.presentation.PluginInstallStage.VERIFYING ->
+                                stringResource(R.string.plugins_installing)
+                            else -> stringResource(R.string.plugins_installing)
                         }
-                    )
+                    }
                     !latest.compatible -> latest.plugin.minAppVersion?.let { minimum ->
                         stringResource(R.string.plugins_store_requires_min_version, minimum)
                     } ?: stringResource(R.string.plugins_store_incompatible)

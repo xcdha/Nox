@@ -74,7 +74,12 @@ class ProjectToolsRepository @Inject constructor(
 
     private fun configFile(): File = File(projectAicodeRoot.current(), CONFIG_FILE)
 
-    /** 重新加载当前工作区的工具配置。 */
+    /**
+     * 重新加载当前工作区的工具配置，并与已安装插件对账。
+     *
+     * 对账是必需的：插件卸载/停用后 tools.json 里的条目会变成孤儿，
+     * 侧边工具栏会继续显示一个已经不存在、点开也跑不起来的工具。
+     */
     suspend fun reload() = withContext(Dispatchers.IO) {
         val file = configFile()
         val loaded = runCatching {
@@ -87,7 +92,28 @@ class ProjectToolsRepository @Inject constructor(
             FileLogger.w(TAG, "读取 tools.json 失败: ${it.message}")
             emptyList()
         }
-        _tools.value = loaded
+        // 只保留当前仍在启用状态、且真实存在的插件工具
+        val activeKeys = runCatching {
+            pluginManager.activeWorkspaceTools().map { it.key }.toSet()
+        }.getOrElse {
+            // 取不到活跃工具时保持原样，宁可不清理也不能把用户配置全抹了
+            FileLogger.w(TAG, "获取活跃工具失败，跳过对账: ${it.message}")
+            null
+        }
+        if (activeKeys == null) {
+            _tools.value = loaded
+            return@withContext
+        }
+        val pruned = loaded.filter { it.toolKey in activeKeys }
+        _tools.value = pruned
+        if (pruned.size != loaded.size) {
+            FileLogger.i(TAG, "清理已失效的工具 ${loaded.size - pruned.size} 个")
+            runCatching {
+                file.writeText(json.encodeToString(ProjectToolsFile(pruned)))
+            }.onFailure {
+                FileLogger.w(TAG, "回写清理后的 tools.json 失败", it)
+            }
+        }
     }
 
     /** 向当前项目添加一个工具。 */
