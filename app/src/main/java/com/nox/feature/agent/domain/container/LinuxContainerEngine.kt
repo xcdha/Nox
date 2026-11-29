@@ -717,24 +717,38 @@ class LinuxContainerEngine @Inject constructor(
         val argv = buildBaseProotArgv(projectPath, profile)
         val dir = workingDir?.takeIf { it.isNotBlank() }
         if (useTawc) {
-            // tawcroot 没有 -w：用 cd 达到同样效果，且目录不存在时能给出明确报错而不是直接失败。
-            // 用变量承载 $ 符号，避免 shell 位置参数被 Kotlin 字符串模板当成变量展开
-            val d = "\u0024"
+            // tawcroot 没有 -w：用 cd 达到同样效果。
+            //
+            // 绝对不能写 `exec "$2" "${@:3}"` —— `${@:n}` 是 bash 扩展，
+            // 而 Ubuntu 的 /bin/sh 是 dash，会直接报 "Bad substitution"（插件进程 exitCode=2 的真因）。
+            // 这里照搬 PRoot 分支的 `exec "$0" "$@"`，是 POSIX 的，dash/bash 都吃。
+            // 带工作目录时多一行 `cd "$1"; shift` 把参数位让回给 program。
             argv.add("/bin/sh")
             argv.add("-c")
+            // \u0024 是字面的 $，避开 Kotlin 字符串模板；\${@} 与 \${0} 都是 POSIX 的
+            val d = "\u0024"
             if (dir != null) {
-                argv.add("cd \"" + d + "1\" && exec \"" + d + "2\" \"" + d + "{@:3}\"")
+                // 参数布局：0=sh(占位) 1=dir 2=program 3..=args
+                // shift 掉 1 之后，@ 就是 program + args，所以 exec 要用 "@" 而不是 "0" "@"——
+                // 后者会变成 exec "sh" node ...，sh 把 node 当脚本文件打开，报 cannot open node。
+                argv.add("cd \"" + d + "1\" 2>/dev/null; shift; exec \"" + d + "@\"")
             } else {
-                argv.add("exec \"" + d + "1\" \"" + d + "{@:2}\"")
+                // 无 dir 时参数布局：0=program 1..=args，exec "0" "@" 直接用
+                argv.add("exec \"" + d + "0\" \"" + d + "@\"")
             }
-            argv.add("sh")
-            if (dir != null) argv.add(dir)
-            argv.add(program)
-            argv.addAll(programArgs)
+            if (dir != null) {
+                argv.add("sh")   // $0 占位，会被 shift 跳过
+                argv.add(dir)    // $1：容器内工作目录
+                argv.add(program)
+                argv.addAll(programArgs)
+            } else {
+                argv.add(program)
+                argv.addAll(programArgs)
+            }
             return ProotInvocation(
                 argv,
                 buildContainerEnv(profile) + profile.env + extraEnv,
-                hostWorkingDir = hostCwdFor(useTawc)
+                hostWorkingDir = hostCwdFor(useTawc, profile)
             )
         }
         // proot 的 -w 在 argv 末尾添加才生效；目录不存在时 proot 会直接失败，故只在非空时加。
@@ -750,12 +764,12 @@ class LinuxContainerEngine @Inject constructor(
         return ProotInvocation(
             argv,
             buildContainerEnv(profile) + profile.env + extraEnv,
-            hostWorkingDir = hostCwdFor(false)
+            hostWorkingDir = hostCwdFor(false, profile)
         )
     }
 
     /**
-     * 给 TerminalSession 的初始宿主 cwd。
+     * 给 TerminalSession / ProcessBuilder 的初始宿主 cwd。
      *
      * PRoot 靠 -w 自己切进容器，cwd 只是起点，沿用 filesDir 保持旧行为。
      *
@@ -764,9 +778,12 @@ class LinuxContainerEngine @Inject constructor(
      * rootfs 目录之下，或某个 -b 绑定的源目录之下。落在范围外就返回 ENOENT，
      * shell 一启动就报 “sh: 0: getcwd() failed”。
      * 因此必须把宿主 cwd 指到 rootfs 目录本身 —— 它正好翻译成容器内路径 `/`。
+     *
+     * 必须传实际要启动的 [profile]：插件进程可能跑在另一个容器里，
+     * 拿 currentProfile 会指到错的 rootfs。
      */
-    private fun hostCwdFor(useTawcroot: Boolean): String =
-        if (useTawcroot) containerInstaller.rootfsDirFor(currentProfile).absolutePath
+    private fun hostCwdFor(useTawcroot: Boolean, profile: ContainerProfile): String =
+        if (useTawcroot) containerInstaller.rootfsDirFor(profile).absolutePath
         else context.filesDir.absolutePath
 
     /** 当前 profile 是否真的会走 tawcroot（开关开 + 二进制在 + 平台支持）。 */
@@ -783,13 +800,21 @@ class LinuxContainerEngine @Inject constructor(
         // 用 [defaultShell]：bash 装好后 AI 命令与终端会话都走 bash；装机期间/失败回退 /bin/sh。
         argv.add(defaultShell())
         argv.add("-c")
-        argv.add(command)
+        if (useTawc && projectPath != null) {
+            // PRoot 靠 -w /root/workspace 定位 cwd，tawcroot 没有该参数、cwd 会落到容器根 /，
+            // 普通命令（AI 的 execute_command、git、相对路径读写）就会在错的目录执行，
+            // 而且不报错，属静默错位。这里用 cd 补上同样的语义。
+            // 目录不存在时不能让整条命令失败，故加 2>/dev/null 让 shell 停在当前 cwd。
+            argv.add("cd /root/workspace 2>/dev/null; " + command)
+        } else {
+            argv.add(command)
+        }
         // tawcroot 不认 PROOT_TMP_DIR / PROOT_LOADER，传了也无害但没必要，故不剔——
         // 这些环境变量只是被忽略，保留可让同一份 env 在两种后端下复用。
         return ProotInvocation(
             argv,
             buildContainerEnv(currentProfile) + currentProfile.env,
-            hostWorkingDir = hostCwdFor(useTawc)
+            hostWorkingDir = hostCwdFor(useTawc, currentProfile)
         )
     }
 
@@ -888,7 +913,9 @@ class LinuxContainerEngine @Inject constructor(
             "-b", "/sys:/sys",
             "-b", "/system:/system"
         )
-        if (projectPath != null) {
+        // tawcroot 对绑定失败是致命的：tawcroot_path_add_bind 失败直接 exit_group(93)，
+        // 不像 PRoot 那样只警告。所以源路径不存在的绑定必须提前剔除，否则容器整个起不来。
+        if (projectPath != null && java.io.File(projectPath).isDirectory) {
             argv.add("-b")
             argv.add("$projectPath:/root/workspace")
         }
@@ -896,10 +923,16 @@ class LinuxContainerEngine @Inject constructor(
         argv.add("-b")
         argv.add("${noxDir.absolutePath}:/root/.nox")
         for (b in profile.extraBindings) {
-            argv.add("-b")
             // tawcroot 的 -b 必须是 src:dst（源码里缺冒号直接 -EINVAL → exit 84）；
-            // PRoot 允许只写一个路径（就地绑定），这里补成等价形式，避免用户旧配置把容器弄挂。
-            argv.add(if (b.contains(':')) b else "$b:$b")
+            // PRoot 允许只写一个路径（就地绑定），这里补成等价形式。
+            val spec = if (b.contains(':')) b else "$b:$b"
+            val src = spec.substringBefore(':')
+            if (src.isBlank() || !java.io.File(src).exists()) {
+                FileLogger.w(TAG, "跳过不存在的绑定源（tawcroot 会因绑定失败退出）: $b")
+                continue
+            }
+            argv.add("-b")
+            argv.add(spec)
         }
         // tawcroot 要求 `--` 分隔符，后面才是客户机命令
         argv.add("--")
@@ -989,9 +1022,14 @@ class LinuxContainerEngine @Inject constructor(
     private fun buildProcessBuilder(invocation: ProotInvocation): ProcessBuilder {
         val processBuilder = ProcessBuilder(invocation.argv)
         processBuilder.environment().putAll(invocation.env)
-        // 显式设定宿主侧 cwd：不设时继承 App 进程的 cwd，该目录可能已被删除，
-        // 导致容器内 shell 启动就报 getcwd() failed。PRoot 靠 -w 解决，tawcroot 没有该参数。
-        processBuilder.directory(java.io.File("/"))
+        // 显式设定宿主侧 cwd：不设时继承 App 进程的 cwd，该目录可能已被删除。
+        // 对 tawcroot 尤其关键：它的 getcwd 会把宿主 cwd 反向翻译成容器内路径，
+        // 只认 rootfs 之下或 bind 源之下，落在范围外就返回 ENOENT。
+        // 具体值由 hostCwdFor 按后端给出（tawcroot -> rootfs 目录，proot -> filesDir）。
+        // 目录必须真实存在，否则 ProcessBuilder.start() 直接抛 IOException
+        invocation.hostWorkingDir.takeIf { it.isNotBlank() }?.let { dir ->
+            java.io.File(dir).takeIf { it.isDirectory }?.let { processBuilder.directory(it) }
+        }
         return processBuilder
     }
 
