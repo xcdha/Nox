@@ -1014,6 +1014,8 @@
     <string name="container_empty_desc">还没有容器，点「添加镜像」手动导入或下载。</string>
     <string name="container_restore_builtin">恢复内置 Alpine</string>
     <string name="container_set_as_default">设为默认容器</string>
+    <string name="container_use_tawcroot">使用 tawcroot 运行时（实验性）</string>
+    <string name="container_use_tawcroot_desc">基于 seccomp systrap 的高性能替代运行时，仅支持 Android 10+ 64 位；异常时请关闭以切回 PRoot（不会保留 proot 专属参数）</string>
     <string name="container_default_badge">默认</string>
     <string name="container_default_desc">远程工作区模式下，本地 MCP 服务运行在此容器上</string>
     <string name="container_shell_desc">shell: %1$s</string>
@@ -2021,6 +2023,10 @@
     <string name="provider_multi_key_summary">%1$d 个 · %2$s</string>
     <string name="provider_multi_key_list">Key 列表</string>
     <string name="provider_multi_key_item">密钥 #%1$d</string>
+    <string name="provider_key_note_title">备注密钥 #%1$d</string>
+    <string name="provider_key_note_hint">如「主账号」「测试号」</string>
+    <string name="provider_key_note_desc">只用于自己区分账号，不参与请求；留空则显示为密钥编号</string>
+    <string name="provider_key_note_edit">编辑备注</string>
     <string name="provider_multi_key_empty">点此添加第一个 Key</string>
     <string name="provider_multi_key_add">添加 Key</string>
     <string name="provider_multi_key_weight">调度权重</string>

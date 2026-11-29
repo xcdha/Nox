@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.nox.core.ui.AppTextField
 import com.nox.core.ui.dialogTextFieldColors
+import com.nox.feature.agent.data.local.SessionGroupCollapseStore
 import com.nox.feature.onboarding.domain.OnboardingStep
 import com.nox.feature.onboarding.presentation.onboardingTarget
 import androidx.compose.runtime.Composable
@@ -76,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -639,13 +641,16 @@ private fun SessionListContent(
             restore = { it.toSet() }
         )
     ) { mutableStateOf(emptySet<String>()) }
-    // 被折叠的分组：记住 groupKey 而不是下标，会话增减时不会错位为另一组
-    var collapsedGroups by rememberSaveable(
-        stateSaver = listSaver<Set<String>, String>(
-            save = { it.toList() },
-            restore = { it.toSet() }
-        )
-    ) { mutableStateOf(emptySet<String>()) }
+    // 被折叠的分组：记住 groupKey 而不是下标，会话增减时不会错位为另一组。
+    // 用 SharedPreferences 持久化而不是 rememberSaveable：后者只在配置变更/系统回收
+    // 进程时靠 savedInstanceState 恢复，用户主动关掉 App 再打开就回到全部展开。
+    val drawerContext = LocalContext.current
+    val collapseStore = remember { SessionGroupCollapseStore(drawerContext.applicationContext) }
+    var collapsedGroups by remember { mutableStateOf(collapseStore.collapsedGroupKeys()) }
+    fun persistCollapsed(next: Set<String>) {
+        collapsedGroups = next
+        collapseStore.save(next)
+    }
     val groups = remember(sessions) {
         val now = System.currentTimeMillis()
         val pinned = sessions.filter { it.isPinned }
@@ -674,11 +679,10 @@ private fun SessionListContent(
                         null
                     } else {
                         {
-                            collapsedGroups = if (collapsed) {
-                                collapsedGroups - group.groupKey
-                            } else {
-                                collapsedGroups + group.groupKey
-                            }
+                            persistCollapsed(
+                                if (collapsed) collapsedGroups - group.groupKey
+                                else collapsedGroups + group.groupKey
+                            )
                         }
                     }
                 )

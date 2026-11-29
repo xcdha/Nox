@@ -112,8 +112,8 @@ android {
         //      保活需换 specialUse。
         // 代价：不能上 Google Play。
         targetSdk = 28
-        versionCode = 32
-        versionName = "1.0.31"
+        versionCode = 38
+        versionName = "1.0.37"
 
         // 插件上传暂存区令牌：由 local.properties 的 PLUGIN_INBOX_TOKEN 提供。
         // 不写进源码，避免明文凭据随仓库分发；本机没有配置时留空，上传会提示未配置。
@@ -246,7 +246,9 @@ android {
                 "**/libproot-loader.so",
                 "**/libproot-loader32.so",
                 "**/libtalloc.so",
-                "**/libandroid-shmem.so"
+                "**/libandroid-shmem.so",
+                // tawcroot 同为外部预编译产物（静态 ET_EXEC），不能被 strip 改字节
+                "**/libtawcroot.so"
             )
         }
         resources {

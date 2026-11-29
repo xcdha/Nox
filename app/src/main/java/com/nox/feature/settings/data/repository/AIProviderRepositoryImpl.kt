@@ -42,17 +42,24 @@ class AIProviderRepositoryImpl @Inject constructor(
             if (raw.isBlank()) emptyMap()
             else runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
 
-        /** 解析多 Key 存储串：每行 `值|权重`；旧数据无 `|` 时权重取默认值。 */
+        /**
+         * 解析多 Key 存储串：每行 `值|权重` 或 `值|权重|备注`。
+         *
+         * 兼容三种旧格式：无 `|`（只有值）、只有 `值|权重`。备注放最后一段，
+         * 因为备注是自由文本可能含 `|`，而权重必须是数字。
+         */
         private fun parseProviderKeys(raw: String): List<ProviderKey> =
             raw.split("\n").mapNotNull { line ->
                 val trimmed = line.trim()
                 if (trimmed.isEmpty()) return@mapNotNull null
-                val sep = trimmed.lastIndexOf('|')
-                if (sep < 0) return@mapNotNull ProviderKey(trimmed)
-                val value = trimmed.substring(0, sep).trim()
+                val parts = trimmed.split('|')
+                if (parts.size == 1) return@mapNotNull ProviderKey(parts[0].trim())
+                val value = parts[0].trim()
                 if (value.isEmpty()) return@mapNotNull null
-                val weight = trimmed.substring(sep + 1).trim().toIntOrNull() ?: DEFAULT_KEY_WEIGHT
-                ProviderKey(value, weight.coerceIn(0, MAX_KEY_WEIGHT))
+                val weight = parts[1].trim().toIntOrNull() ?: DEFAULT_KEY_WEIGHT
+                // 第三段及之后都算备注（允许备注里带 |）
+                val note = if (parts.size > 2) parts.drop(2).joinToString("|").trim() else ""
+                ProviderKey(value, weight.coerceIn(0, MAX_KEY_WEIGHT), note = note)
             }
     }
 
@@ -169,7 +176,11 @@ class AIProviderRepositoryImpl @Inject constructor(
             type = type.name,
             apiKey = KeystoreCipher.encryptString(apiKey),
             multiKeyEnabled = multiKeyEnabled,
-            apiKeys = KeystoreCipher.encryptString(apiKeys.joinToString("\n") { "${it.value}|${it.weight}" }),
+            apiKeys = KeystoreCipher.encryptString(apiKeys.joinToString("\n") { key ->
+                // 备注为空时省掉第三段，不把无关的旧数据格式改脏
+                if (key.note.isBlank()) "${key.value}|${key.weight}"
+                else "${key.value}|${key.weight}|${key.note}"
+            }),
             keyRotationStrategy = keyRotationStrategy.name,
             keyFailoverThreshold = keyFailoverThreshold,
             keyCooldownMinutes = keyCooldownMinutes,

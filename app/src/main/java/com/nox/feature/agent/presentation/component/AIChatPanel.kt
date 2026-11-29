@@ -1632,6 +1632,8 @@ fun AIChatPanel(
                     reasoningDurationMs = reasoningDurations[message.id],
                     taskDurationMs = taskDurations[message.id],
                     turnUsage = turnUsages[message.id],
+                    firstTokenLatencyMs = message.firstTokenLatencyMs.takeIf { it > 0 }?.toLong(),
+                    generationSpeed = message.generationSpeedMilli.takeIf { it > 0 }?.let { it / 1000.0 },
                     entryDelayMs = messageEntryDelays[message.id]
                 )
             }

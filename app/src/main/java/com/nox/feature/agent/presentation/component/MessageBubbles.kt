@@ -173,6 +173,17 @@ internal fun computeTurnUsage(
     )
 }
 
+/**
+ * 首 token 延迟格式化：与参考图的「首 token 4.84s」一致，保留两位小数秒。
+ * 不足 1 秒也显示 `0.35s` 而不是取整成 `0s`，否则看不出快慢差别。
+ */
+internal fun formatFirstTokenLatency(millis: Long): String = "首 token ${"%.2f".format(millis / 1000.0)}s"
+
+/** 生成速度格式化：`102 tok/s`，四舍五入到整数；低于 1 时保留一位小数以免显示成 0。 */
+internal fun formatGenerationSpeed(tokensPerSecond: Double): String =
+    if (tokensPerSecond >= 1.0) "${tokensPerSecond.roundToInt()} tok/s"
+    else "${"%.1f".format(tokensPerSecond)} tok/s"
+
 /** 任务耗时格式化：不足 1 分钟显示 `12s`，不足 1 小时显示 `2:05`，更长显示 `1:02:05`。 */
 internal fun formatTaskDuration(millis: Long): String {
     val totalSeconds = ((millis + 500) / 1000).coerceAtLeast(1)
@@ -223,6 +234,10 @@ internal fun AgentMessageItem(
     taskDurationMs: Long? = null,
     /** 本轮任务的 token 合计（1 轮 n 步求和）：仅轮末助手消息非空，见 [computeTurnUsage]。 */
     turnUsage: TurnUsage? = null,
+    /** 首 token 延迟（ms）：请求发出 → 首个可见内容到达。 */
+    firstTokenLatencyMs: Long? = null,
+    /** 生成速度（tok/s）：本步输出 token ÷ 首字之后的生成耗时。 */
+    generationSpeed: Double? = null,
     /** 新消息入场动画延迟（ms）：null 表示历史消息直接显示；非 null 时首次组合延迟后淡入展开。 */
     entryDelayMs: Long? = null,
     /** 长消息分块渲染：非 null 时正文 MarkdownContent 只渲染该片段。
@@ -399,7 +414,10 @@ internal fun AgentMessageItem(
                     formatCacheHitRate(it.inputTokens, it.cachedInputTokens)
                 }
                 val durationText = taskDurationMs?.let { formatTaskDuration(it) }
-                val hasMeta = isUser || tokenStats != null || cacheHitRate != null || durationText != null
+                val firstTokenText = firstTokenLatencyMs?.takeIf { it > 0 }?.let { formatFirstTokenLatency(it) }
+                val speedText = generationSpeed?.takeIf { it > 0.0 }?.let { formatGenerationSpeed(it) }
+                val hasMeta = isUser || tokenStats != null || cacheHitRate != null ||
+                    durationText != null || firstTokenText != null || speedText != null
                 val actionsVisible = isUser || showActions
                 if ((hasContent || hasAttachments) && message.role != MessageRole.TOOL && isChunkFooter &&
                     (actionsVisible || hasMeta)
@@ -469,6 +487,18 @@ internal fun AgentMessageItem(
                             )
                             Spacer(Modifier.width(2.dp))
                             ChatMetaText(text = durationText)
+                            emitted = true
+                        }
+                        // 首 token 延迟与生成速度：口径是「本步」，与上面的轮合计不同，
+                        // 所以不合并进 tokenStats，单独成组并带前缀，避免误读成整轮耗时。
+                        if (firstTokenText != null) {
+                            if (emitted) Spacer(Modifier.width(Spacing.sm))
+                            ChatMetaText(text = firstTokenText)
+                            emitted = true
+                        }
+                        if (speedText != null) {
+                            if (emitted) Spacer(Modifier.width(Spacing.xs))
+                            ChatMetaText(text = speedText)
                             emitted = true
                         }
                         // 助手消息的复制按钮排在「更多选项」左边（统计信息之后）

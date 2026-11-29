@@ -52,6 +52,12 @@ data class AgentMessageEntity(
     val thinkingBlocksJson: String? = null,
     // 仅 ASSISTANT 行：本轮输入中命中服务端缓存的 token 数，UI 据此显示缓存命中率。同样只能追加在末尾。
     val cachedInputTokens: Int = 0,
+    /** 首 token 延迟（毫秒）：请求发出到首个可见内容到达；0 表示未记录。 */
+    @ColumnInfo(defaultValue = "0")
+    val firstTokenLatencyMs: Int = 0,
+    /** 生成速度 × 1000 的整数存法（102 tok/s 存 102000）：避开浮点列；0 表示未记录。 */
+    @ColumnInfo(defaultValue = "0")
+    val generationSpeedMilli: Int = 0,
     @ColumnInfo(defaultValue = "0")
     val isContextExcluded: Boolean = false,
     val compactedBySummaryId: String? = null
@@ -75,7 +81,9 @@ data class AgentMessageEntity(
                 content.startsWith(BACKGROUND_NOTIFICATION_PREFIX),
             inputTokens = inputTokens,
             outputTokens = outputTokens,
-            cachedInputTokens = cachedInputTokens
+            cachedInputTokens = cachedInputTokens,
+            firstTokenLatencyMs = firstTokenLatencyMs,
+            generationSpeedMilli = generationSpeedMilli
         )
     }
 

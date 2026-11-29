@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -118,6 +119,7 @@ import com.nox.core.theme.Radius
 import com.nox.core.theme.Spacing
 import com.nox.core.theme.semanticColors
 import com.nox.core.ui.AppTextField
+import com.nox.core.ui.dialogTextFieldColors
 import com.nox.core.ui.SegmentedTabs
 import com.nox.core.ui.FloatingTabBar
 import com.nox.core.ui.FloatingTabItem
@@ -151,6 +153,7 @@ import compose.icons.feathericons.ChevronRight
 import compose.icons.feathericons.ChevronUp
 import android.widget.Toast
 import compose.icons.feathericons.Copy
+import compose.icons.feathericons.Edit2
 import compose.icons.feathericons.Terminal
 import compose.icons.feathericons.Cpu
 import compose.icons.feathericons.DownloadCloud
@@ -2162,6 +2165,8 @@ private fun ProviderKeysPage(
     val rowIds = remember { mutableStateListOf<Int>().apply { keys.indices.forEach { add(it) } } }
     var nextRowId by remember { mutableIntStateOf(keys.size) }
     var expandedIds by remember { mutableStateOf(emptySet<Int>()) }
+    // 正在编辑备注的 Key 下标；null 表示弹窗关闭
+    var noteEditingIndex by remember { mutableStateOf<Int?>(null) }
     val hapticFeedback = LocalHapticFeedback.current
 
     fun addKey() {
@@ -2270,6 +2275,7 @@ private fun ProviderKeysPage(
                                     expanded = rowId in expandedIds,
                                     onValueChange = { keys[index] = keys[index].copy(value = it) },
                                     onWeightChange = { keys[index] = keys[index].copy(weight = it) },
+                                    onNoteEdit = { noteEditingIndex = index },
                                     dragModifier = Modifier.longPressDraggableHandle(
                                         onDragStarted = {
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
@@ -2340,10 +2346,79 @@ private fun ProviderKeysPage(
             }
         }
     }
+
+    // 备注编辑弹窗：Key 太多时靠自己写的备注分辨是哪个账号
+    noteEditingIndex?.let { editingIndex ->
+        val current = keys.getOrNull(editingIndex)
+        if (current == null) {
+            noteEditingIndex = null
+        } else {
+            KeyNoteDialog(
+                index = editingIndex,
+                initial = current.note,
+                onConfirm = { note ->
+                    keys[editingIndex] = keys[editingIndex].copy(note = note)
+                    noteEditingIndex = null
+                },
+                onDismiss = { noteEditingIndex = null }
+            )
+        }
+    }
 }
 
 /** Key 列表前的固定项数量：一个分组小标题。拖拽回调下标需减去它才能映射到 Key 下标。 */
 private const val PROVIDER_KEYS_LEADING_ITEMS = 1
+
+/** 备注长度上限：只为区分账号，过长会撑坏列表标题。 */
+private const val MAX_KEY_NOTE_CHARS = 24
+
+/**
+ * Key 备注编辑弹窗。
+ *
+ * 多 Key 场景下光看掩码分不清是哪个账号，备注就是给使用者自己的标签，
+ * 不参与任何请求。留空等于回到「密钥 #N」的默认显示。
+ */
+@Composable
+private fun KeyNoteDialog(
+    index: Int,
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.provider_key_note_title, index + 1)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { if (it.length <= MAX_KEY_NOTE_CHARS) text = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.provider_key_note_hint)) },
+                    colors = dialogTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                    text = stringResource(R.string.provider_key_note_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(text.trim()) }) {
+                Text(stringResource(R.string.common_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        }
+    )
+}
 
 /**
  * 单条 Key 卡片：折叠时只显示序号与掩码预览，展开后可编辑 Key 与调度权重。
@@ -2356,6 +2431,7 @@ private fun ProviderKeyCard(
     expanded: Boolean,
     onValueChange: (String) -> Unit,
     onWeightChange: (Int) -> Unit,
+    onNoteEdit: () -> Unit,
     dragModifier: Modifier
 ) {
     var valueVisible by remember { mutableStateOf(false) }
@@ -2370,11 +2446,35 @@ private fun ProviderKeyCard(
                 .semantics { contentDescription = sortDescription },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(R.string.provider_multi_key_item, index + 1),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            // 标题做成可点击胶囊：长按已被「拖动排序」占用，再叠长按会两者同触发。
+            // 点一下就能改备注，视觉上也提示这里可改。
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onNoteEdit)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = if (key.note.isBlank()) {
+                        stringResource(R.string.provider_multi_key_item, index + 1)
+                    } else {
+                        key.note
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 140.dp)
+                )
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    imageVector = FeatherIcons.Edit2,
+                    contentDescription = stringResource(R.string.provider_key_note_edit),
+                    tint = MaterialTheme.semanticColors.subtleText,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
             Spacer(Modifier.width(Spacing.sm))
             Text(
                 text = key.value.maskedKeyPreview(),

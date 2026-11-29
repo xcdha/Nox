@@ -156,7 +156,11 @@ data class AgentUIMessage(
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
     // 仅 ASSISTANT 消息：本次调用输入中命中服务端缓存的 token 数，气泡下方据此算缓存命中率。
-    val cachedInputTokens: Int = 0
+    val cachedInputTokens: Int = 0,
+    /** 首 token 延迟（毫秒）：0 表示未记录（旧消息或非流式）。 */
+    val firstTokenLatencyMs: Int = 0,
+    /** 生成速度 × 1000（102 tok/s → 102000）：0 表示未记录。 */
+    val generationSpeedMilli: Int = 0
 )
 
 @Immutable

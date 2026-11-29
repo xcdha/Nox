@@ -366,6 +366,18 @@ class ContainerInstaller @Inject constructor(
         get() = nativeLibDir
 
     /**
+     * tawcroot 可执行文件（seccomp systrap 的 PRoot 替代品，静态无 libc 依赖）。
+     *
+     * 与 PRoot 一样放在 nativeLibraryDir：这是 App 目录里唯一允许 execve 的位置。
+     * 它是静态 ET_EXEC，不需要 loader，也不需要 LD_LIBRARY_PATH。
+     */
+    val tawcrootBin: File
+        get() = File(nativeLibDir, "libtawcroot.so")
+
+    /** tawcroot 二进制是否随包分发且可执行。 */
+    fun hasTawcroot(): Boolean = tawcrootBin.isFile
+
+    /**
      * 内置容器的 PRoot 临时目录（Android 没有 /tmp）。**私有**：容器启动一律走 [prootTmpDirFor]，
      * 免得又把别的容器指到内置 rootfs 里来。
      * 放在 rootfs 的 /tmp（宿主 filesDir/rootfs/tmp）：cache 目录会被系统清理（清缓存后 proot

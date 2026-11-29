@@ -103,6 +103,8 @@ class MessagePersistenceUseCase @Inject constructor(
         inputTokens: Int = 0,
         outputTokens: Int = 0,
         cachedInputTokens: Int = 0,
+        firstTokenLatencyMs: Int = 0,
+        generationSpeedMilli: Int = 0,
         isCompacted: Boolean = false,
         isContextExcluded: Boolean = false
     ) {
@@ -125,6 +127,8 @@ class MessagePersistenceUseCase @Inject constructor(
                 inputTokens = inputTokens,
                 outputTokens = outputTokens,
                 cachedInputTokens = cachedInputTokens,
+                firstTokenLatencyMs = firstTokenLatencyMs,
+                generationSpeedMilli = generationSpeedMilli,
                 isCompacted = isCompacted,
                 isContextExcluded = isContextExcluded
             )

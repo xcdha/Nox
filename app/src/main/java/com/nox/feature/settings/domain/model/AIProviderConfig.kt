@@ -104,7 +104,9 @@ data class AIProviderConfig(
 data class ProviderKey(
     val value: String,
     val weight: Int = DEFAULT_KEY_WEIGHT,
-    val baseUrl: String = ""
+    val baseUrl: String = "",
+    /** 备注（如「主账号」「测试号」）：仅用于自己区分，不参与任何请求。 */
+    val note: String = ""
 )
 
 /** 调度权重默认值与上限。 */

@@ -435,6 +435,14 @@ class AIAgentViewModel @Inject constructor(
     /** 思考过程耗时（毫秒）：key = 助手消息 id。记录流式思考的实际耗时，供落库后的卡片展示一位小数秒数。 */
     val reasoningDurations = mutableStateMapOf<String, Long>()
 
+    /**
+     * 首 token 延迟与生成速度现在随消息落库（[AgentUIMessage.firstTokenLatencyMs] /
+     * [AgentUIMessage.generationSpeedMilli]），不再需要内存态。
+     * 这里只保留「当前这一轮请求」的计时锚点。
+     */
+    private var currentRequestStart: Long? = null
+    private var currentFirstTokenAt: Long? = null
+
     fun loadMoreMessages() {
         val sid = _currentSessionId.value ?: return
         val state = messagesState.value
@@ -2091,6 +2099,9 @@ class AIAgentViewModel @Inject constructor(
 
             var currentReasoningStart: Long? = null
             var currentReasoningEnd: Long? = null
+            // 请求即将发出：记下起点，供后续计算首 token 延迟（思考与正文共用同一个起点）
+            currentRequestStart = System.currentTimeMillis()
+            currentFirstTokenAt = null
             fun finishReasoning() {
                 val start = currentReasoningStart ?: return
                 if (currentReasoningEnd == null) {
@@ -2111,6 +2122,11 @@ class AIAgentViewModel @Inject constructor(
                         if (event.accumulated.hasVisibleContent()) {
                             finishReasoning()
                             turnHadActivity = true
+                            // 第一个有可见内容的 delta 到达即视为首 token；
+                            // 空 delta（只有 role 字段）不算，否则延迟会被算成连接耗时
+                            if (currentFirstTokenAt == null) {
+                                currentFirstTokenAt = System.currentTimeMillis()
+                            }
                         }
                         setRetryState(sessionId, null)
                         setKeySwitchState(sessionId, null)
@@ -2212,6 +2228,27 @@ class AIAgentViewModel @Inject constructor(
                         if (reasoningDuration != null && reasoningDuration > 0) {
                             reasoningDurations[msgId] = reasoningDuration
                         }
+                        // 首 token 延迟：请求发出 → 首个可见内容到达。
+                        // 生成速度：输出 token ÷（收尾时刻 − 首 token 时刻），即首字之后的真实吐字速率。
+                        // 两个值随消息一起落库，重启 App 后历史消息仍能显示。
+                        val requestStart = currentRequestStart
+                        val firstTokenAt = currentFirstTokenAt
+                        val finishAt = System.currentTimeMillis()
+                        val latencyMs = if (requestStart != null && firstTokenAt != null &&
+                            firstTokenAt >= requestStart
+                        ) {
+                            (firstTokenAt - requestStart).toInt()
+                        } else {
+                            0
+                        }
+                        val speedMilli = if (firstTokenAt != null && event.outputTokens > 0) {
+                            val genMs = (finishAt - firstTokenAt).coerceAtLeast(1L)
+                            (event.outputTokens * 1000.0 / genMs * 1000).toInt()
+                        } else {
+                            0
+                        }
+                        currentRequestStart = null
+                        currentFirstTokenAt = null
                         messagePersistenceUseCase.persist(
                             sessionId,
                             MessageRole.ASSISTANT,
@@ -2224,7 +2261,9 @@ class AIAgentViewModel @Inject constructor(
                             attachments = event.attachments,
                             inputTokens = event.inputTokens,
                             outputTokens = event.outputTokens,
-                            cachedInputTokens = event.cachedInputTokens
+                            cachedInputTokens = event.cachedInputTokens,
+                            firstTokenLatencyMs = latencyMs,
+                            generationSpeedMilli = speedMilli
                         )
                         if (event.inputTokens > 0 || event.outputTokens > 0) {
                             _llmCallEvents.tryEmit(LlmCallEvent(sessionId, event.inputTokens, event.outputTokens, event.cachedInputTokens))

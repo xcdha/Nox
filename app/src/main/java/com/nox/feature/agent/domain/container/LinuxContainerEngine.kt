@@ -54,7 +54,15 @@ import javax.inject.Singleton
  */
 data class ProotInvocation(
     val argv: List<String>,
-    val env: Map<String, String>
+    val env: Map<String, String>,
+    /**
+     * 宿主侧初始工作目录（给 TerminalSession 的 cwd 槽位）。
+     *
+     * 必须是宿主机上真实存在的路径：容器内的 /root/workspace 对应宿主的某个目录，
+     * 拿它当 cwd 容器内看不到。PRoot 靠 -w 自己切走所以不暴露问题，
+     * tawcroot 没有 -w，cwd 无效时 shell 会直接报 getcwd() failed。
+     */
+    val hostWorkingDir: String = "/"
 ) {
     val executable: String get() = argv.first()
 
@@ -705,9 +713,32 @@ class LinuxContainerEngine @Inject constructor(
         profile: ContainerProfile,
         workingDir: String? = null
     ): ProotInvocation {
+        val useTawc = tawcrootActive(profile)
         val argv = buildBaseProotArgv(projectPath, profile)
+        val dir = workingDir?.takeIf { it.isNotBlank() }
+        if (useTawc) {
+            // tawcroot 没有 -w：用 cd 达到同样效果，且目录不存在时能给出明确报错而不是直接失败。
+            // 用变量承载 $ 符号，避免 shell 位置参数被 Kotlin 字符串模板当成变量展开
+            val d = "\u0024"
+            argv.add("/bin/sh")
+            argv.add("-c")
+            if (dir != null) {
+                argv.add("cd \"" + d + "1\" && exec \"" + d + "2\" \"" + d + "{@:3}\"")
+            } else {
+                argv.add("exec \"" + d + "1\" \"" + d + "{@:2}\"")
+            }
+            argv.add("sh")
+            if (dir != null) argv.add(dir)
+            argv.add(program)
+            argv.addAll(programArgs)
+            return ProotInvocation(
+                argv,
+                buildContainerEnv(profile) + profile.env + extraEnv,
+                hostWorkingDir = hostCwdFor(useTawc)
+            )
+        }
         // proot 的 -w 在 argv 末尾添加才生效；目录不存在时 proot 会直接失败，故只在非空时加。
-        workingDir?.takeIf { it.isNotBlank() }?.let {
+        dir?.let {
             argv.add("-w")
             argv.add(it)
         }
@@ -716,20 +747,50 @@ class LinuxContainerEngine @Inject constructor(
         argv.add("exec \"\$0\" \"\$@\"")
         argv.add(program)
         argv.addAll(programArgs)
-        return ProotInvocation(argv, buildContainerEnv(profile) + profile.env + extraEnv)
+        return ProotInvocation(
+            argv,
+            buildContainerEnv(profile) + profile.env + extraEnv,
+            hostWorkingDir = hostCwdFor(false)
+        )
     }
 
     /**
-     * 构造进入容器执行 [command] 的完整 PRoot 调用（argv + env）。
+     * 给 TerminalSession 的初始宿主 cwd。
+     *
+     * PRoot 靠 -w 自己切进容器，cwd 只是起点，沿用 filesDir 保持旧行为。
+     *
+     * tawcroot 没有 -w，且它的 getcwd 实现会把**宿主 cwd** 反向翻译成容器内路径
+     * （见上游 path.c: tawcroot_cwd_to_guest_abs）。翻译时只认两个范围：
+     * rootfs 目录之下，或某个 -b 绑定的源目录之下。落在范围外就返回 ENOENT，
+     * shell 一启动就报 “sh: 0: getcwd() failed”。
+     * 因此必须把宿主 cwd 指到 rootfs 目录本身 —— 它正好翻译成容器内路径 `/`。
+     */
+    private fun hostCwdFor(useTawcroot: Boolean): String =
+        if (useTawcroot) containerInstaller.rootfsDirFor(currentProfile).absolutePath
+        else context.filesDir.absolutePath
+
+    /** 当前 profile 是否真的会走 tawcroot（开关开 + 二进制在 + 平台支持）。 */
+    private fun tawcrootActive(profile: ContainerProfile): Boolean =
+        profile.useTawcroot && containerInstaller.hasTawcroot() && tawcrootSupported()
+
+    /**
+     * 构造进入容器执行 [command] 的完整调用（argv + env）。
      * 暴露给终端会话：Termux TerminalSession 需要把可执行文件与参数分开传入。
      */
     fun buildProotInvocation(command: String, projectPath: String?): ProotInvocation {
+        val useTawc = tawcrootActive(currentProfile)
         val argv = buildBaseProotArgv(projectPath, currentProfile)
         // 用 [defaultShell]：bash 装好后 AI 命令与终端会话都走 bash；装机期间/失败回退 /bin/sh。
         argv.add(defaultShell())
         argv.add("-c")
         argv.add(command)
-        return ProotInvocation(argv, buildContainerEnv(currentProfile) + currentProfile.env)
+        // tawcroot 不认 PROOT_TMP_DIR / PROOT_LOADER，传了也无害但没必要，故不剔——
+        // 这些环境变量只是被忽略，保留可让同一份 env 在两种后端下复用。
+        return ProotInvocation(
+            argv,
+            buildContainerEnv(currentProfile) + currentProfile.env,
+            hostWorkingDir = hostCwdFor(useTawc)
+        )
     }
 
     /**
@@ -738,6 +799,17 @@ class LinuxContainerEngine @Inject constructor(
      */
     private fun buildBaseProotArgv(projectPath: String?, profile: ContainerProfile): MutableList<String> {
         val rootfs = containerInstaller.rootfsDirFor(profile).absolutePath
+        // 实验性 tawcroot：仅在开关打开、二进制存在、平台满足时才切；否则默默回退 PRoot。
+        // 回退要静默：用户开了开关但设备不满足时，容器应该能用而不是直接启不来。
+        if (profile.useTawcroot) {
+            if (!containerInstaller.hasTawcroot()) {
+                FileLogger.w(TAG, "tawcroot 开关已开但二进制不在包内，回退 PRoot")
+            } else if (!tawcrootSupported()) {
+                FileLogger.w(TAG, "当前平台不满足 tawcroot 要求（需 Android 10+ 64 位），回退 PRoot")
+            } else {
+                return buildTawcrootBaseArgv(projectPath, profile, rootfs)
+            }
+        }
         val prootBin = containerInstaller.prootBin.absolutePath
         if (!containerInstaller.prootBin.exists()) {
             // 不可能缺失除非打包配置回退：jniLibs sourceSet 或 packaging.jniLibs.useLegacyPackaging
@@ -779,6 +851,58 @@ class LinuxContainerEngine @Inject constructor(
         }
         argv.addAll(profile.extraArgs)
 
+        return argv
+    }
+
+    /**
+     * tawcroot 是否可用：官方只支持 Android 10+ 的 64 位进程。
+     *
+     * 32 位进程下 seccomp 过滤器会 KILL_PROCESS 掉 32 位 personality 调用，
+     * 所以这里必须硬拦，不能“试了再说”。
+     */
+    private fun tawcrootSupported(): Boolean =
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            android.os.Process.is64Bit()
+
+    /**
+     * 构造 tawcroot 的 argv：`tawcroot [-s] -r ROOTFS [-b SRC:DST]... -- CMD [ARGS...]`。
+     *
+     * 与 PRoot 的差异：
+     *  - 没有 `-0`：tawcroot 内置 fake-root uid/stat 行为；
+     *  - 没有 `-w`：工作目录改由调用方在命令里 cd；
+     *  - [ContainerProfile.extraArgs] 是 PRoot 专属参数（如 --link2symlink / --kill-on-exit），
+     *     tawcroot 不认，强行传入会让它当作 unknown option 直接退出，故丢弃；
+     *  - `--` 分隔符必须存在，后面才是客户机命令。
+     */
+    private fun buildTawcrootBaseArgv(
+        projectPath: String?,
+        profile: ContainerProfile,
+        rootfs: String
+    ): MutableList<String> {
+        val argv = mutableListOf(
+            containerInstaller.tawcrootBin.absolutePath,
+            "-s", // 自建 session：部分 Android 版本里 /system/bin/setsid 会 fork 后父进程先退，导致丢子进程
+            "-r", rootfs,
+            "-b", "/dev:/dev",
+            "-b", "/proc:/proc",
+            "-b", "/sys:/sys",
+            "-b", "/system:/system"
+        )
+        if (projectPath != null) {
+            argv.add("-b")
+            argv.add("$projectPath:/root/workspace")
+        }
+        val noxDir = containerInstaller.noxDir.apply { mkdirs() }
+        argv.add("-b")
+        argv.add("${noxDir.absolutePath}:/root/.nox")
+        for (b in profile.extraBindings) {
+            argv.add("-b")
+            // tawcroot 的 -b 必须是 src:dst（源码里缺冒号直接 -EINVAL → exit 84）；
+            // PRoot 允许只写一个路径（就地绑定），这里补成等价形式，避免用户旧配置把容器弄挂。
+            argv.add(if (b.contains(':')) b else "$b:$b")
+        }
+        // tawcroot 要求 `--` 分隔符，后面才是客户机命令
+        argv.add("--")
         return argv
     }
 
@@ -865,6 +989,9 @@ class LinuxContainerEngine @Inject constructor(
     private fun buildProcessBuilder(invocation: ProotInvocation): ProcessBuilder {
         val processBuilder = ProcessBuilder(invocation.argv)
         processBuilder.environment().putAll(invocation.env)
+        // 显式设定宿主侧 cwd：不设时继承 App 进程的 cwd，该目录可能已被删除，
+        // 导致容器内 shell 启动就报 getcwd() failed。PRoot 靠 -w 解决，tawcroot 没有该参数。
+        processBuilder.directory(java.io.File("/"))
         return processBuilder
     }
 

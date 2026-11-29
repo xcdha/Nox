@@ -446,7 +446,8 @@ class TerminalSessionManager @Inject constructor(
         )
         session = TerminalSession(
             invocation.executable,
-            appContext.filesDir.absolutePath,
+            // cwd 必须是宿主侧真实存在的目录：容器内的 /root/workspace 宿主看不到。
+            invocation.hostWorkingDir,
             invocation.argv.toTypedArray(),
             invocation.ptyEnvArray,
             TRANSCRIPT_ROWS,
