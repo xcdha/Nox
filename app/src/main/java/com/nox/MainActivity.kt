@@ -601,8 +601,13 @@ fun AppNavigation(
     }
 
     // 侧边栏打开时，系统返回键先收起侧边栏。
-    BackHandler(enabled = drawerState.isOpen) {
-        scope.launch { drawerState.close() }
+    // 右侧抽屉是独立的状态（EndModalDrawer），且画在左抽屉之上，所以要优先收起它；
+    // 漏掉它会导致右栏打开时返回键一路穿透到 Activity，直接把 App 退掉。
+    BackHandler(enabled = rightDrawerState.isOpen || drawerState.isOpen) {
+        when {
+            rightDrawerState.isOpen -> scope.launch { rightDrawerState.close() }
+            drawerState.isOpen -> scope.launch { drawerState.close() }
+        }
     }
 
     // 侧边栏需要的数据。
@@ -928,6 +933,13 @@ fun AppNavigation(
                                     onNavigateToProviders = {
                                         navController.navigate("settings?section=providers&from=chat")
                                     },
+                                    onEditProvider = { providerId ->
+                                        // 从模型弹层长按进来：带上供应商 id，设置页会自动打开它的编辑页。
+                                        navController.navigate(
+                                            "settings?section=providers&from=chat&provider=" +
+                                                android.net.Uri.encode(providerId)
+                                        )
+                                    },
                                     onNavigateToMcp = {
                                         navController.navigate("settings?section=mcp&from=chat")
                                     },
@@ -996,7 +1008,7 @@ fun AppNavigation(
                 }
             }
             composable(
-                "settings?section={section}&from={from}",
+                "settings?section={section}&from={from}&provider={provider}",
                 arguments = listOf(
                     androidx.navigation.navArgument("section") {
                         type = androidx.navigation.NavType.StringType
@@ -1005,10 +1017,16 @@ fun AppNavigation(
                     androidx.navigation.navArgument("from") {
                         type = androidx.navigation.NavType.StringType
                         defaultValue = ""
+                    },
+                    androidx.navigation.navArgument("provider") {
+                        type = androidx.navigation.NavType.StringType
+                        defaultValue = ""
                     }
                 )
             ) { entry ->
                 val initialSectionKey = entry.arguments?.getString("section").orEmpty()
+                // 从模型弹层长按某模型进来：直接打开该供应商的编辑页。
+                val initialProviderId = entry.arguments?.getString("provider")?.takeIf { it.isNotBlank() }
                 // 从聊天页快捷入口进来的：返回时直接回聊天，不代开侧栏抽屉。
                 val fromChat = entry.arguments?.getString("from") == "chat"
                 // 复用 Activity 级 settingsViewModel（MainActivity 顶部已创建并 init），
@@ -1017,6 +1035,7 @@ fun AppNavigation(
                 CompactTypography(0.9f) {
                 SettingsScreen(
                     initialSectionKey = initialSectionKey,
+                    initialProviderId = initialProviderId,
                     viewModel = settingsViewModel,
                     onNavigateBack = {
                         navController.popBackStack()

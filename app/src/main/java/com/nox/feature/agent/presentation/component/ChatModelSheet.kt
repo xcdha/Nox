@@ -79,6 +79,8 @@ internal fun ModelIconButton(
     onSheetDismiss: (() -> Unit)? = null,
     /** 长按模型图标：直接跳到 AI 供应商设置页，方便添加供应商。 */
     onOpenProviders: (() -> Unit)? = null,
+    /** 长按模型列表里的某一项：跳到该模型的供应商编辑页。 */
+    onEditProvider: ((providerId: String) -> Unit)? = null,
     runModelTest: (suspend (AIProviderConfig, String) -> ModelTestResult)? = null
 ) {
     var showSheet by remember { mutableStateOf(false) }
@@ -112,7 +114,13 @@ internal fun ModelIconButton(
                 showSheet = false
                 onSheetDismiss?.invoke()
             },
-            runModelTest = runModelTest
+            runModelTest = runModelTest,
+            onLongPressModel = onEditProvider?.let { edit ->
+                { providerId ->
+                    showSheet = false
+                    edit(providerId)
+                }
+            }
         )
     }
 }
@@ -395,7 +403,9 @@ internal fun ModelSheet(
     modelMetadata: Map<String, ModelMetadata>,
     onSelect: (String, String) -> Unit,
     onDismiss: () -> Unit,
-    runModelTest: (suspend (AIProviderConfig, String) -> ModelTestResult)? = null
+    runModelTest: (suspend (AIProviderConfig, String) -> ModelTestResult)? = null,
+    /** 长按某个模型：跳到它所属供应商的编辑页。 */
+    onLongPressModel: ((providerId: String) -> Unit)? = null
 ) {
     val testScope = rememberCoroutineScope()
     var testingModels by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -424,6 +434,7 @@ internal fun ModelSheet(
             }
         },
         testingModels = testingModels,
-        testResults = testResults
+        testResults = testResults,
+        onLongPressModel = onLongPressModel
     )
 }

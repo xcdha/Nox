@@ -1,6 +1,8 @@
 package com.nox.feature.settings.presentation.component
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -379,7 +381,9 @@ internal fun ModelSelectionSheet(
     onDismiss: () -> Unit,
     onTestModel: ((provider: AIProviderConfig, model: String) -> Unit)? = null,
     testingModels: Set<String> = emptySet(),
-    testResults: Map<String, ModelTestResult> = emptyMap()
+    testResults: Map<String, ModelTestResult> = emptyMap(),
+    /** 长按某个模型：跳到它所属供应商的编辑页。为空时长按无响应。 */
+    onLongPressModel: ((providerId: String) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -418,6 +422,26 @@ internal fun ModelSelectionSheet(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable { onClear() }
+                    )
+                }
+                // 全部收起：只收当前列表里可见的启用供应商。禁用或未加载的不动，
+                // 避免把已删/已禁用的 id 也堆进后续展开的集合里。
+                // 搜索时列表被强制展开（见下方 expanded 计算），此时收起无效，故不显示按钮。
+                val visibleProviderIds = providers
+                    .filter { it.isEnabled && it.models.isNotEmpty() }
+                    .map { it.id }
+                if (searchQuery.isBlank() && visibleProviderIds.any { it !in collapsedProviderIds }) {
+                    Text(
+                        text = stringResource(R.string.model_sheet_collapse_all),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(start = Spacing.md)
+                            .clickable {
+                                val updated = collapsedProviderIds + visibleProviderIds
+                                collapsedProviderIds = updated
+                                collapseStore.save(updated)
+                            }
                     )
                 }
             }
@@ -496,7 +520,8 @@ internal fun ModelSelectionSheet(
                                                 onClick = { onSelect(provider.id, model) },
                                                 onTest = onTestModel?.let { test -> { test(provider, model) } },
                                                 testing = testKey in testingModels,
-                                                result = if (onTestModel != null) testResults[testKey] else null
+                                                result = if (onTestModel != null) testResults[testKey] else null,
+                                                onLongPress = onLongPressModel?.let { cb -> { cb(provider.id) } }
                                             )
                                         }
                                     }
@@ -514,6 +539,7 @@ internal fun ModelSelectionSheet(
  * 单个模型行。传 [onTest]（主页场景）时行尾显示「测试」按钮 / 测试中转圈与结果行，选中态只用名称颜色表达；
  * 未传时保持原样：选中行尾显示小勾。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ModelSelectionRow(
     model: String,
@@ -523,12 +549,13 @@ private fun ModelSelectionRow(
     onTest: (() -> Unit)? = null,
     testing: Boolean = false,
     result: ModelTestResult? = null,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
             .padding(vertical = Spacing.sm, horizontal = Spacing.lg),
         verticalAlignment = Alignment.CenterVertically
     ) {

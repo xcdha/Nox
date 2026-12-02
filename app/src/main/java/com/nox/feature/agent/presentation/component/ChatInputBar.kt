@@ -219,6 +219,8 @@ internal fun ChatInputBar(
     onModelSheetDismiss: (() -> Unit)? = null,
     /** 长按模型图标时打开 AI 供应商设置页。 */
     onOpenProviders: () -> Unit = {},
+    /** 长按模型弹层里的某一项：打开该模型的供应商编辑页。 */
+    onEditProvider: ((providerId: String) -> Unit)? = null,
     /** 点击输入区的 MCP 图标，直接打开 MCP 服务器设置页。 */
     onOpenMcp: () -> Unit = {},
     /** 主页模型弹层的连通性测试：null（无设置页 ViewModel 的宿主）时弹层不显示测试按钮。 */
@@ -618,6 +620,7 @@ internal fun ChatInputBar(
                             onSelectSuccessInOnboarding = onSelectModelInOnboarding,
                             onSheetDismiss = onModelSheetDismiss,
                             onOpenProviders = onOpenProviders,
+                            onEditProvider = onEditProvider,
                             runModelTest = onRunModelTest,
                             modifier = Modifier.onboardingTarget(OnboardingStep.OPEN_MODEL_PICKER)
                         )

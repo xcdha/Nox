@@ -232,6 +232,8 @@ fun SettingsScreen(
     onOnboardingDismissFetchDialog: (() -> Unit)? = null,
     /** 从外部（如聊天输入区长按模型）直接跳到某个二级页；null 回菜单首页。 */
     initialSectionKey: String? = null,
+    /** 配合 initialSectionKey="providers"：直接打开该供应商的编辑页（从模型弹层长按进来）。 */
+    initialProviderId: String? = null,
     onOpenSessionInWorkspace: (com.nox.feature.workspace.domain.model.Workspace, String) -> Unit = { _, _ -> },
     onFollowMovedSession: (com.nox.feature.workspace.domain.model.Workspace, String) -> Unit = { _, _ -> },
     onSessionsMutated: () -> Unit = {}
@@ -358,6 +360,18 @@ fun SettingsScreen(
     var showMcpAddSheet by remember { mutableStateOf(false) }
     var showMcpJsonImport by remember { mutableStateOf(false) }
     var mcpAddScope by remember { mutableStateOf(McpScope.PROJECT) }
+
+    // 从模型弹层长按进来：providers 列表异步到达，拿到目标供应商后直接进编辑页。
+    // 用 consumed 标记避免用户返回后又被动弹回去。
+    var consumedInitialProvider by remember(initialProviderId) { mutableStateOf(false) }
+    LaunchedEffect(initialProviderId, providers) {
+        val targetId = initialProviderId ?: return@LaunchedEffect
+        if (consumedInitialProvider) return@LaunchedEffect
+        val target = providers.firstOrNull { it.id == targetId } ?: return@LaunchedEffect
+        consumedInitialProvider = true
+        editingProvider = target
+        section = SettingsSection.ProviderEditor
+    }
 
     LaunchedEffect(onboardingStep) {
         when (onboardingStep) {

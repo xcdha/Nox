@@ -685,6 +685,8 @@ fun AIChatPanel(
     welcomePluginEntries: List<com.nox.feature.plugin.domain.PluginUiEntry> = emptyList(),
     /** 长按输入区模型图标：跳到设置的「AI 供应商」页。 */
     onNavigateToProviders: () -> Unit = {},
+    /** 长按模型弹层里的模型：打开它所属供应商的编辑页。 */
+    onEditProvider: ((providerId: String) -> Unit)? = null,
     /** 点击输入区 MCP 图标：跳到设置的「MCP 服务器」页。 */
     onNavigateToMcp: () -> Unit = {},
     /** 长按输入栏工作区图标：打开当前会话工作区的文件浏览页。 */
@@ -2032,6 +2034,7 @@ fun AIChatPanel(
                 onSelectModelInOnboarding = onSelectModelInOnboarding,
                 onModelSheetDismiss = onDismissModelSheetInOnboarding,
                 onOpenProviders = onNavigateToProviders,
+                onEditProvider = onEditProvider,
                 onOpenMcp = onNavigateToMcp,
                 // 主页模型弹层的「测试」按钮：直接复用设置页的连通性测试链路，状态由弹层自己持有。
                 onRunModelTest = settingsViewModel?.let { svm -> { p, m -> svm.runModelTest(p, m) } },

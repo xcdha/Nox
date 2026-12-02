@@ -1647,6 +1647,7 @@
     <string name="provider_model_capability_tools">Tool Calling</string>
     <string name="provider_model_capability_reasoning">Reasoning</string>
     <string name="provider_filter_models_hint">Filter models by name</string>
+    <string name="model_sheet_collapse_all">Collapse all</string>
     <string name="provider_fetch_failed">Fetch failed: %1$s</string>
     <string name="provider_no_matching_models">No matching models</string>
     <string name="provider_models_aligned_removed">Removed %1$d model(s) no longer offered by the vendor</string>
